@@ -1,0 +1,134 @@
+// Schéma Prisma de Discutons — PostgreSQL
+// Les commentaires documentent le rôle de chaque modèle.
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+/// Compte utilisateur (e-mail + mot de passe haché).
+model User {
+  id           String    @id @default(cuid())
+  email        String    @unique
+  passwordHash String
+  name         String
+  image        String?
+  lastSeenAt   DateTime  @default(now())
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  ownedRooms         Room[]              @relation("RoomOwner")
+  memberships        RoomMember[]
+  sentMessages       Message[]           @relation("MessageSender")
+  conversationsA     Conversation[]      @relation("ConversationUserA")
+  conversationsB     Conversation[]      @relation("ConversationUserB")
+  conversationReads  ConversationRead[]
+  pushSubscriptions  PushSubscription[]
+}
+
+enum RoomRole {
+  OWNER
+  MEMBER
+}
+
+/// Salon public (rejoignable par tous) ou privé (invitation obligatoire).
+model Room {
+  id          String   @id @default(cuid())
+  name        String
+  slug        String   @unique
+  description String?
+  isPrivate   Boolean  @default(false)
+  createdById String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  createdBy User         @relation("RoomOwner", fields: [createdById], references: [id], onDelete: Cascade)
+  members   RoomMember[]
+  messages  Message[]
+
+  @@index([isPrivate])
+}
+
+/// Appartenance d'un utilisateur à un salon, avec curseur de lecture.
+model RoomMember {
+  id         String   @id @default(cuid())
+  roomId     String
+  userId     String
+  role       RoomRole @default(MEMBER)
+  lastReadAt DateTime @default(now())
+  joinedAt   DateTime @default(now())
+
+  room Room @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([roomId, userId])
+  @@index([userId])
+}
+
+/// Conversation privée 1-à-1. userAId < userBId pour garantir l'unicité de la paire.
+model Conversation {
+  id        String   @id @default(cuid())
+  userAId   String
+  userBId   String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  userA    User               @relation("ConversationUserA", fields: [userAId], references: [id], onDelete: Cascade)
+  userB    User               @relation("ConversationUserB", fields: [userBId], references: [id], onDelete: Cascade)
+  messages Message[]
+  reads    ConversationRead[]
+
+  @@unique([userAId, userBId])
+  @@index([userAId])
+  @@index([userBId])
+}
+
+/// Curseur de lecture d'un participant dans une conversation privée.
+model ConversationRead {
+  id             String   @id @default(cuid())
+  conversationId String
+  userId         String
+  lastReadAt     DateTime @default(now())
+
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([conversationId, userId])
+}
+
+/// Message de salon OU de conversation privée (exactement l'un des deux).
+model Message {
+  id             String   @id @default(cuid())
+  content        String
+  imageUrl       String?
+  senderId       String
+  roomId         String?
+  conversationId String?
+  createdAt      DateTime @default(now())
+
+  sender       User          @relation("MessageSender", fields: [senderId], references: [id], onDelete: Cascade)
+  room         Room?         @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  conversation Conversation? @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@index([roomId, createdAt])
+  @@index([conversationId, createdAt])
+  @@index([senderId])
+}
+
+/// Abonnement Web Push d'un navigateur (clés VAPID côté serveur).
+model PushSubscription {
+  id        String   @id @default(cuid())
+  userId    String
+  endpoint  String   @unique
+  p256dh    String
+  auth      String
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
