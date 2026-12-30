@@ -15,7 +15,10 @@ export function useSocket() {
     const socket: ChatSocket = io({
       path: "/socket.io",
       withCredentials: true,
-      transports: ["websocket", "polling"],
+      // Démarre en polling puis passe en WebSocket (ordre par défaut de
+      // Socket.io) : certains proxys d'aperçu refusent l'upgrade WebSocket
+      // direct, ce qui rendait la connexion impossible.
+      tryAllTransports: true,
     });
     socketRef.current = socket;
     socket.on("connect", () => setConnected(true));

@@ -18,17 +18,25 @@ export type ChatMessage = {
 
 export type Ack = (result: { ok: boolean }) => void;
 
+/** Accusé d'envoi d'un message : confirme la persistance côté serveur. */
+export type SendMessageAck = (
+  result: { ok: true; message: ChatMessage } | { ok: false; error: string },
+) => void;
+
 export type ClientToServerEvents = {
   "room:join": (roomId: string, ack?: Ack) => void;
   "room:leave": (roomId: string) => void;
   "conversation:join": (conversationId: string, ack?: Ack) => void;
   "conversation:leave": (conversationId: string) => void;
-  "message:send": (payload: {
-    roomId?: string;
-    conversationId?: string;
-    content: string;
-    imageUrl?: string | null;
-  }) => void;
+  "message:send": (
+    payload: {
+      roomId?: string;
+      conversationId?: string;
+      content: string;
+      imageUrl?: string | null;
+    },
+    ack?: SendMessageAck,
+  ) => void;
   "typing:start": (payload: { roomId?: string; conversationId?: string }) => void;
   "typing:stop": (payload: { roomId?: string; conversationId?: string }) => void;
   "read:mark": (payload: { roomId?: string; conversationId?: string }) => void;
