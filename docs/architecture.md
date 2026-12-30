@@ -45,12 +45,18 @@ Une `Conversation` relie exactement deux utilisateurs. La paire est normalisée 
 
 ## Flux d'un message
 
-1. Le client émet `message:send` (texte et/ou URL d'image).
-2. Le serveur sanitise le texte (DOMPurify, aucune balise conservée) et valide l'URL d'image (hôtes UploadThing uniquement).
+1. Le client émet `message:send` (texte et/ou URL d'image) et attend l'accusé `{ ok, message }`.
+2. Le serveur (`src/server/messages.ts`) sanitise le texte (DOMPurify, aucune balise conservée) et valide l'URL d'image (hôtes UploadThing uniquement).
 3. Prisma enregistre le message.
 4. Socket.io diffuse `message:new` au canal du salon ou de la conversation.
 5. Pour un message privé, le destinataire reçoit aussi l'événement sur `user:<id>` (barre latérale).
 6. Une notification Web Push est tentée si les clés VAPID sont présentes.
+
+Si le canal temps réel n'est pas connecté (ou si l'accusé n'arrive pas), le client envoie le
+même message en HTTP : `POST /api/rooms/:id/messages` ou
+`POST /api/conversations/:id/messages`. Ces routes passent par la même fonction serveur et
+diffusent le message via Socket.io, de sorte qu'un message est toujours enregistré puis affiché.
+En cas d'échec, le brouillon est conservé et une erreur est affichée.
 
 Le client affiche le texte comme nœud texte React (pas de `dangerouslySetInnerHTML`).
 

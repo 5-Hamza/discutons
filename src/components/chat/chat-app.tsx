@@ -89,6 +89,7 @@ export function ChatApp() {
   const [typing, setTyping] = useState<PublicUser | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [uploadsEnabled, setUploadsEnabled] = useState(false);
+  const [sending, setSending] = useState(false);
   const [creating, setCreating] = useState(false);
   const [newRoomName, setNewRoomName] = useState("");
   const [newRoomPrivate, setNewRoomPrivate] = useState(false);
@@ -181,12 +182,16 @@ export function ChatApp() {
   function joinChannel(kind: "room" | "dm", id: string) {
     return new Promise<void>((resolve) => {
       const s = socket.current;
-      if (!s) {
+      if (!s?.connected) {
+        // Sans connexion temps réel, l'accusé n'arriverait jamais :
+        // l'envoi se fera par HTTP, on ne bloque pas.
         resolve();
         return;
       }
       const event = kind === "room" ? "room:join" : "conversation:join";
+      const timer = setTimeout(resolve, 4000);
       s.emit(event, id, (result) => {
+        clearTimeout(timer);
         if (result?.ok) {
           if (kind === "room") joinedRoomId.current = id;
           else joinedConversationId.current = id;
@@ -333,27 +338,90 @@ export function ChatApp() {
     typingTimeout.current = setTimeout(() => emitTyping(false), 1200);
   }
 
+  /** Ajoute un message au fil, sans doublon avec la diffusion temps réel. */
+  function appendMessage(message: ChatMessage) {
+    setMessages((prev) => (prev.some((m) => m.id === message.id) ? prev : [...prev, message]));
+    void refreshSidebar();
+  }
+
+  /**
+   * Envoi avec accusé Socket.io, puis repli HTTP si le canal temps réel
+   * n'est pas disponible : le message est enregistré dans les deux cas.
+   */
+  async function sendChatMessage(
+    target: NonNullable<ActiveTarget>,
+    payload: { content: string; imageUrl: string | null },
+  ): Promise<ChatMessage | null> {
+    const s = socket.current;
+    const ids =
+      target.kind === "room"
+        ? { roomId: target.room.id }
+        : { conversationId: target.conversation.id };
+
+    if (s?.connected) {
+      const ack = await new Promise<
+        { ok: true; message: ChatMessage } | { ok: false; error: string } | null
+      >((resolve) => {
+        const timer = setTimeout(() => resolve(null), 6000);
+        s.emit("message:send", { ...ids, ...payload }, (result) => {
+          clearTimeout(timer);
+          resolve(result);
+        });
+      });
+      if (ack?.ok) return ack.message;
+      if (ack) {
+        toast.error(ack.error);
+        return null;
+      }
+      // Pas d'accusé : on tente l'envoi HTTP ci-dessous.
+    }
+
+    const url =
+      target.kind === "room"
+        ? `/api/rooms/${target.room.id}/messages`
+        : `/api/conversations/${target.conversation.id}/messages`;
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const data = (await res.json().catch(() => null)) as
+      | { message?: ChatMessage; error?: string }
+      | null;
+    if (!res.ok || !data?.message) {
+      toast.error(data?.error ?? "Le message n'a pas pu être envoyé.");
+      return null;
+    }
+    return data.message;
+  }
+
   async function sendMessage() {
-    if (!active || !socket.current) return;
+    if (!active || sending) return;
     const content = draft.trim();
     if (!content && !imageUrl) return;
-    // Attendre l'accusé de join pour ne pas manquer message:new.
-    if (active.kind === "room" && joinedRoomId.current !== active.room.id) {
-      await joinChannel("room", active.room.id);
+    const target = active;
+
+    // Rejoindre le canal sans bloquer l'envoi si le temps réel est indisponible.
+    if (target.kind === "room" && joinedRoomId.current !== target.room.id) {
+      void joinChannel("room", target.room.id);
     }
-    if (active.kind === "dm" && joinedConversationId.current !== active.conversation.id) {
-      await joinChannel("dm", active.conversation.id);
+    if (target.kind === "dm" && joinedConversationId.current !== target.conversation.id) {
+      void joinChannel("dm", target.conversation.id);
     }
-    socket.current.emit("message:send", {
-      roomId: active.kind === "room" ? active.room.id : undefined,
-      conversationId: active.kind === "dm" ? active.conversation.id : undefined,
-      content,
-      imageUrl,
-    });
-    setDraft("");
-    setImageUrl(null);
-    emitTyping(false);
-    stickToBottom.current = true;
+
+    setSending(true);
+    try {
+      const message = await sendChatMessage(target, { content, imageUrl });
+      // En cas d'échec le brouillon est conservé pour réessayer.
+      if (!message) return;
+      appendMessage(message);
+      setDraft("");
+      setImageUrl(null);
+      emitTyping(false);
+      stickToBottom.current = true;
+    } finally {
+      setSending(false);
+    }
   }
 
   async function createRoom() {
@@ -732,7 +800,7 @@ export function ChatApp() {
               rows={1}
               className="max-h-32 min-h-10 flex-1 resize-none rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-teal-500/40 dark:border-zinc-700 dark:bg-zinc-950"
             />
-            <Button type="submit" size="icon" disabled={!active}>
+            <Button type="submit" size="icon" disabled={!active || sending}>
               <Send className="h-4 w-4" />
             </Button>
           </div>
